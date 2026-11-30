@@ -11,6 +11,7 @@ Usage:
 """
 
 import argparse
+import os
 import re
 import shutil
 import subprocess
@@ -24,6 +25,16 @@ KEPT = ("README.md", "LICENSE", ".github")
 """The paths at a release repo's root that a publish never changes. A
 maintainer writes them by hand in the release repo."""
 
+_VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+"""A release version, "X.Y.Z" with no leading zeros and no leading v."""
+
+_BOT_IDENTITY = [
+    "-c", "user.name=github-actions[bot]",
+    "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+    "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false",
+]
+"""git options that commit and tag as the Actions bot, unsigned."""
+
 
 class PublishError(Exception):
     """A publish stopped before it finished. The message names the release
@@ -32,17 +43,45 @@ class PublishError(Exception):
 
 def _git(repo, args, cwd=None):
     """Run git, return stdout, and raise PublishError naming repo on failure."""
-    cmd = ["git", "-c", "user.name=github-actions[bot]",
-           "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-           "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
+    cmd = ["git", *_BOT_IDENTITY, *args]
     try:
         done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
-                              env={**__import__("os").environ, "GIT_TERMINAL_PROMPT": "0"})
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     except OSError as err:
         raise PublishError(f"{repo}: {err}")
     if done.returncode != 0:
         raise PublishError(f"{repo}: git {args[0]} failed: {done.stderr.strip()}")
     return done.stdout
+
+
+def _default_branch(repo):
+    """The name of repo's default branch, read from where its HEAD points.
+
+    Raises PublishError naming repo when repo has no commit on one.
+    """
+    listing = _git(repo, ["ls-remote", "--symref", repo, "HEAD"])
+    for line in listing.splitlines():
+        symref = re.match(r"ref: refs/heads/(\S+)\tHEAD$", line)
+        if symref:
+            return symref.group(1)
+    raise PublishError(f"{repo}: no commit on a default branch")
+
+
+def _replace_files(work, tree):
+    """Make work's files those of tree, keeping .git and each KEPT path."""
+    for child in work.iterdir():
+        if child.name == ".git" or child.name in KEPT:
+            continue
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
+    for child in tree.iterdir():
+        dest = work / child.name
+        if child.is_dir() and not child.is_symlink():
+            shutil.copytree(child, dest, symlinks=True)
+        else:
+            shutil.copy2(child, dest, follow_symlinks=False)
 
 
 def publish(tree, repo, version):
@@ -82,7 +121,7 @@ def publish(tree, repo, version):
     Writes only to repo, and to a temporary folder it removes before it
     returns or raises. Never touches this repo or tree.
     """
-    if not isinstance(version, str) or not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
+    if not isinstance(version, str) or not _VERSION.fullmatch(version):
         raise PublishError(f"{repo}: version {version!r} isn't X.Y.Z")
     tree = Path(tree)
     if not tree.is_dir():
@@ -92,33 +131,14 @@ def publish(tree, repo, version):
             raise PublishError(f"{repo}: tree {tree} holds {name}, which a publish never changes")
     tag = f"v{version}"
 
-    listing = _git(repo, ["ls-remote", "--symref", repo, "HEAD"])
-    branch = None
-    for line in listing.splitlines():
-        m = re.match(r"ref: refs/heads/(\S+)\tHEAD$", line)
-        if m:
-            branch = m.group(1)
-    if branch is None:
-        raise PublishError(f"{repo}: no commit on a default branch")
+    branch = _default_branch(repo)
     if _git(repo, ["ls-remote", "--tags", repo, f"refs/tags/{tag}"]).strip():
         return "skipped"
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "work"
         _git(repo, ["clone", "--quiet", "--branch", branch, "--single-branch", repo, str(work)])
-        for child in work.iterdir():
-            if child.name == ".git" or child.name in KEPT:
-                continue
-            if child.is_dir() and not child.is_symlink():
-                shutil.rmtree(child)
-            else:
-                child.unlink()
-        for child in tree.iterdir():
-            dest = work / child.name
-            if child.is_dir() and not child.is_symlink():
-                shutil.copytree(child, dest, symlinks=True)
-            else:
-                shutil.copy2(child, dest, follow_symlinks=False)
+        _replace_files(work, tree)
         _git(repo, ["add", "-A"], cwd=work)
         if _git(repo, ["status", "--porcelain"], cwd=work).strip():
             _git(repo, ["commit", "--quiet", "-m", f"Release {tag}"], cwd=work)
