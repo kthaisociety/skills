@@ -1,8 +1,10 @@
-"""Acceptance tests for #13: publish a release to the three release repos.
+"""Tests for scripts/publish-release.py, which publishes a built plugin tree
+to a release repo and writes the release notes, and for the release repo
+README drafts in docs/release-readmes/.
 
 Every publish test runs against a local bare repo standing in for a release
 repo, with real git. Notes tests run against a fake repo in a temp folder.
-None of them reads this repo's own tags or history.
+The command-line notes tests read this repo's own history.
 """
 
 import contextlib
@@ -106,7 +108,7 @@ class ReleaseRepoCase(unittest.TestCase):
         git(self.seed, "push", "-q", str(self.remote), tag)
 
 
-# Behaviour 4: the branch holds the tree, plus the kept paths as they were.
+# Publishing replaces the tree files and keeps the kept paths. the tree, plus the kept paths as they were.
 
 class TestPublishReplacesFiles(ReleaseRepoCase):
 
@@ -173,7 +175,7 @@ class TestPublishReplacesFiles(ReleaseRepoCase):
         self.assertEqual(before, after)
 
 
-# Behaviour 5: one commit, pushed without force, tagged, on the default branch.
+# Publishing makes one commit, pushed without force, tagged, on the default branch.
 
 class TestPublishCommitsAndTags(ReleaseRepoCase):
 
@@ -234,7 +236,7 @@ class TestPublishCommitsAndTags(ReleaseRepoCase):
         self.assertEqual(self.tag_commit("v1.0.0"), self.head())
 
 
-# Edge: a repo that already has the tag is skipped.
+# A repo that already has the tag is skipped.
 
 class TestPublishSkipsTaggedRepo(ReleaseRepoCase):
 
@@ -267,7 +269,7 @@ class TestPublishSkipsTaggedRepo(ReleaseRepoCase):
         self.assertEqual(publish(self.tree, self.url, "1.0.0"), "published")
 
 
-# Edge: a rejected push stops the publish, and no tag goes up.
+# A rejected push stops the publish, and no tag goes up.
 
 class TestPublishRejectedPush(ReleaseRepoCase):
 
@@ -377,7 +379,7 @@ class TestPublishErrors(ReleaseRepoCase):
         self.assertEqual(git(empty, "tag", "--list"), "")
 
 
-# Behaviour 7: the release notes.
+# Release notes.
 
 class NotesCase(unittest.TestCase):
     """A fresh git repo on main whose first commit is titled "first: the start"."""
@@ -462,7 +464,7 @@ class TestReleaseNotes(NotesCase):
             release_notes(None, "v2.1.0", plain)
 
 
-# The command line the workflow calls.
+# The command line.
 
 def run_main(argv):
     out, err = io.StringIO(), io.StringIO()
@@ -575,7 +577,7 @@ class TestMainNotes(unittest.TestCase):
         self.assertEqual(code, 2)
 
 
-# Interface: one hand-written README draft per release repo.
+# One hand-written README draft per release repo.
 
 class TestReleaseReadmes(unittest.TestCase):
 
