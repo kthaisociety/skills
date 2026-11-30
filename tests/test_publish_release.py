@@ -108,7 +108,7 @@ class ReleaseRepoCase(unittest.TestCase):
         git(self.seed, "push", "-q", str(self.remote), tag)
 
 
-# Publishing replaces the tree files and keeps the kept paths. the tree, plus the kept paths as they were.
+# Publishing replaces the tree files and keeps the kept paths.
 
 class TestPublishReplacesFiles(ReleaseRepoCase):
 
