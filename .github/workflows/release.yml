@@ -1,26 +1,54 @@
-# Plan, build and check a release of ais and ais-max for every agent.
+# Plan, build, check and publish a release of ais and ais-max for every agent.
 #
 # Started by hand from the Actions tab. Input:
 #   dry_run   boolean, default true. On, the run stops green after the
-#             summary and changes nothing. Off, it stops red after the
-#             summary, saying publishing isn't set up yet.
+#             summary and changes nothing. Off, it goes on to publish.
+#
+# Needs, with dry_run off:
+#   RELEASE_APP_ID            repository variable, the ID of the GitHub App
+#                             an org admin installed with contents write on
+#                             skills-claude, skills-codex and skills-agy.
+#   RELEASE_APP_PRIVATE_KEY   repository secret, that App's private key.
 #
 # Guarantees, in order:
 #   1. Started on any ref but refs/heads/main, the run fails before
 #      anything else, saying releases run only from main.
-#   2. It runs `python3 -m unittest discover -s tests`. A failure fails the run.
-#   3. It runs scripts/plan-release.py. When the planner exits non-zero,
+#   2. With dry_run off and RELEASE_APP_ID or RELEASE_APP_PRIVATE_KEY
+#      unset or empty, the run fails next, naming every missing setting.
+#      Nothing is built, pushed or tagged.
+#   3. It runs `python3 -m unittest discover -s tests`. A failure fails the run.
+#   4. It runs scripts/plan-release.py. When the planner exits non-zero,
 #      the run fails with the planner's message, such as
 #      "nothing to release since v1.2.0".
-#   4. It builds and checks the Claude, Codex and Antigravity trees with the
+#   5. It builds and checks the Claude, Codex and Antigravity trees with the
 #      planned version, installing Claude Code and agy first (ADR-0006,
 #      ADR-0009). Any build or check failure fails the run.
-#   5. It prints the version, the Custom-skills tag from the ais-max sync
+#   6. It prints the version, the Custom-skills tag from the ais-max sync
 #      record, and each tree's skill count per plugin, from the build output.
-#   6. Then the dry_run stop above.
+#   7. With dry_run on, the run stops green here, having changed nothing.
+#   8. It gets a token from the GitHub App, limited to the three release
+#      repos.
+#   9. It publishes each tree with scripts/publish-release.py publish, one
+#      call per release repo, in the order Claude, Codex, Antigravity:
+#      .claude-build/ to kthaisociety/skills-claude, .codex-build/ to
+#      kthaisociety/skills-codex, .agy-build/ to kthaisociety/skills-agy.
+#      A repo that already has the tag is skipped. A failure fails the run
+#      and the later repos aren't tried.
+#   10. Only after all three passed, it creates this repo's release vX.Y.Z
+#      on the commit it built, with notes from scripts/publish-release.py notes.
+#      Creating the release creates the vX.Y.Z tag with it, so this repo
+#      has the tag exactly when it has the release, and a tag here means all
+#      three release repos published.
 #
-# Side effects: none outside the runner. No file is committed, no tag is
-# pushed, and every job holds only `contents: read`.
+# Side effects: with dry_run on, none outside the runner. With it off, steps
+# 9 and 10 above, and nothing else. No file is committed to this repo, since
+# the planner reads the version from tags. The job holds `contents: write`
+# for step 10. The App token is the only credential that reaches the release
+# repos.
+#
+# A rerun after a failure partway through is safe. Release repos tagged by
+# the failed run are skipped, and the planner plans the same version again,
+# because this repo got no tag.
 #
 # A run started while another release run is going waits for it to finish
 # (the `release` concurrency group, never cancelling the one in progress).
