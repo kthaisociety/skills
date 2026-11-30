@@ -188,6 +188,15 @@ class TestPublishCommitsAndTags(ReleaseRepoCase):
         publish(self.tree, self.url, "1.2.3")
         self.assertEqual(git(self.remote, "log", "-1", "--format=%s", "master"), "Release v1.2.3")
 
+    def test_commit_is_authored_by_the_release_app(self):
+        """The new commit names the release App's bot as author and committer."""
+        publish(self.tree, self.url, "1.0.0")
+        self.assertEqual(
+            git(self.remote, "log", "-1", "--format=%an <%ae>%n%cn <%ce>", "master"),
+            "kthais-skills-release[bot] <363180831+kthais-skills-release[bot]@users.noreply.github.com>\n"
+            "kthais-skills-release[bot] <363180831+kthais-skills-release[bot]@users.noreply.github.com>",
+        )
+
     def test_one_commit_is_added(self):
         """A publish adds exactly one commit on top of the branch."""
         before = self.head()

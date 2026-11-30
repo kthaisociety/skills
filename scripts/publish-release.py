@@ -29,11 +29,13 @@ _VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 """A release version, "X.Y.Z" with no leading zeros and no leading v."""
 
 _BOT_IDENTITY = [
-    "-c", "user.name=github-actions[bot]",
-    "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+    "-c", "user.name=kthais-skills-release[bot]",
+    "-c", "user.email=363180831+kthais-skills-release[bot]@users.noreply.github.com",
     "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false",
 ]
-"""git options that commit and tag as the Actions bot, unsigned."""
+"""git options that commit and tag, unsigned, as the bot of the GitHub App
+whose token pushes the release (ADR-0014). 363180831 is that bot's user ID,
+not the App ID, so GitHub links each commit to the bot's profile."""
 
 
 class PublishError(Exception):
