@@ -68,7 +68,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   release:
@@ -80,6 +80,20 @@ jobs:
         run: |
           if [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "error: releases run only from main, not $GITHUB_REF" >&2
+            exit 1
+          fi
+
+      - name: Check the App settings
+        if: ${{ !inputs.dry_run }}
+        env:
+          APP_ID: ${{ vars.RELEASE_APP_ID }}
+          APP_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          missing=""
+          [ -n "$APP_ID" ] || missing="$missing RELEASE_APP_ID"
+          [ -n "$APP_KEY" ] || missing="$missing RELEASE_APP_PRIVATE_KEY"
+          if [ -n "$missing" ]; then
+            echo "error: publishing needs these settings, which are missing or empty:$missing" >&2
             exit 1
           fi
 
@@ -142,11 +156,41 @@ jobs:
             cat "$RUNNER_TEMP/$tree-build.txt"
           done
 
-      - name: Stop
+      - name: Stop after a dry run
+        if: ${{ inputs.dry_run }}
+        run: echo "Dry run: nothing changed."
+
+      - name: Get a token from the GitHub App
+        id: app
+        if: ${{ !inputs.dry_run }}
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: kthaisociety
+          repositories: |
+            skills-claude
+            skills-codex
+            skills-agy
+
+      - name: Publish the three trees
+        if: ${{ !inputs.dry_run }}
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
         run: |
-          if [ "$DRY_RUN" = "true" ]; then
-            echo "Dry run: nothing changed."
-            exit 0
-          fi
-          echo "error: publishing isn't set up yet" >&2
-          exit 1
+          git config --global url."https://x-access-token:${APP_TOKEN}@github.com/".insteadOf "https://github.com/"
+          python3 scripts/publish-release.py publish .claude-build https://github.com/kthaisociety/skills-claude "$VERSION"
+          python3 scripts/publish-release.py publish .codex-build https://github.com/kthaisociety/skills-codex "$VERSION"
+          python3 scripts/publish-release.py publish .agy-build https://github.com/kthaisociety/skills-agy "$VERSION"
+
+      - name: Create this repo's release
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          LAST_TAG: ${{ steps.plan.outputs.last_tag }}
+          SOURCE_TAG: ${{ steps.plan.outputs.source_tag }}
+        run: |
+          python3 scripts/publish-release.py notes "$LAST_TAG" "$SOURCE_TAG" > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"

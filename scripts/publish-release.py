@@ -10,7 +10,12 @@ Usage:
     python3 scripts/publish-release.py notes LAST_TAG SOURCE_TAG
 """
 
+import argparse
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).absolute().parent.parent
@@ -23,6 +28,21 @@ maintainer writes them by hand in the release repo."""
 class PublishError(Exception):
     """A publish stopped before it finished. The message names the release
     repo and says why, in one line a maintainer can act on."""
+
+
+def _git(repo, args, cwd=None):
+    """Run git, return stdout, and raise PublishError naming repo on failure."""
+    cmd = ["git", "-c", "user.name=github-actions[bot]",
+           "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+           "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
+    try:
+        done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True,
+                              env={**__import__("os").environ, "GIT_TERMINAL_PROMPT": "0"})
+    except OSError as err:
+        raise PublishError(f"{repo}: {err}")
+    if done.returncode != 0:
+        raise PublishError(f"{repo}: git {args[0]} failed: {done.stderr.strip()}")
+    return done.stdout
 
 
 def publish(tree, repo, version):
@@ -62,7 +82,50 @@ def publish(tree, repo, version):
     Writes only to repo, and to a temporary folder it removes before it
     returns or raises. Never touches this repo or tree.
     """
-    raise NotImplementedError
+    if not isinstance(version, str) or not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
+        raise PublishError(f"{repo}: version {version!r} isn't X.Y.Z")
+    tree = Path(tree)
+    if not tree.is_dir():
+        raise PublishError(f"{repo}: tree {tree} isn't a folder")
+    for name in KEPT:
+        if (tree / name).exists() or (tree / name).is_symlink():
+            raise PublishError(f"{repo}: tree {tree} holds {name}, which a publish never changes")
+    tag = f"v{version}"
+
+    listing = _git(repo, ["ls-remote", "--symref", repo, "HEAD"])
+    branch = None
+    for line in listing.splitlines():
+        m = re.match(r"ref: refs/heads/(\S+)\tHEAD$", line)
+        if m:
+            branch = m.group(1)
+    if branch is None:
+        raise PublishError(f"{repo}: no commit on a default branch")
+    if _git(repo, ["ls-remote", "--tags", repo, f"refs/tags/{tag}"]).strip():
+        return "skipped"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp) / "work"
+        _git(repo, ["clone", "--quiet", "--branch", branch, "--single-branch", repo, str(work)])
+        for child in work.iterdir():
+            if child.name == ".git" or child.name in KEPT:
+                continue
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        for child in tree.iterdir():
+            dest = work / child.name
+            if child.is_dir() and not child.is_symlink():
+                shutil.copytree(child, dest, symlinks=True)
+            else:
+                shutil.copy2(child, dest, follow_symlinks=False)
+        _git(repo, ["add", "-A"], cwd=work)
+        if _git(repo, ["status", "--porcelain"], cwd=work).strip():
+            _git(repo, ["commit", "--quiet", "-m", f"Release {tag}"], cwd=work)
+        _git(repo, ["push", "--quiet", "origin", f"HEAD:refs/heads/{branch}"], cwd=work)
+        _git(repo, ["tag", tag], cwd=work)
+        _git(repo, ["push", "--quiet", "origin", f"refs/tags/{tag}"], cwd=work)
+    return "published"
 
 
 def release_notes(last_tag, source_tag, repo=ROOT):
@@ -86,7 +149,23 @@ def release_notes(last_tag, source_tag, repo=ROOT):
 
     Reads only. Runs only local git and writes nothing.
     """
-    raise NotImplementedError
+    def run(*args):
+        try:
+            done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+        except OSError as err:
+            raise PublishError(str(err))
+        if done.returncode != 0:
+            raise PublishError(done.stderr.strip() or f"git {args[0]} failed")
+        return done.stdout
+
+    span = "HEAD"
+    if last_tag:
+        run("rev-parse", "--verify", "--quiet", f"refs/tags/{last_tag}^{{commit}}")
+        span = f"refs/tags/{last_tag}..HEAD"
+    titles = run("log", "--format=%s", span).splitlines()
+    lines = [f"ais-max came from Custom-skills {source_tag}.", "", "## Changes", ""]
+    lines += [f"- {t}" for t in titles]
+    return "\n".join(lines) + "\n"
 
 
 def main(argv=None):
@@ -107,7 +186,30 @@ def main(argv=None):
       printed "error: <message>" to stderr and nothing to stdout.
     - 2 when argv doesn't match either form, per argparse.
     """
-    raise NotImplementedError
+    parser = argparse.ArgumentParser(prog="publish-release.py")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("publish")
+    p.add_argument("tree")
+    p.add_argument("repo")
+    p.add_argument("version")
+    n = sub.add_parser("notes")
+    n.add_argument("last_tag")
+    n.add_argument("source_tag")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exit_:
+        return exit_.code if isinstance(exit_.code, int) else 1
+    try:
+        if args.command == "publish":
+            result = publish(Path(args.tree), args.repo, args.version)
+            out = f"{args.repo}: v{args.version} {result}"
+        else:
+            out = release_notes(args.last_tag or None, args.source_tag, ROOT).rstrip("\n")
+    except PublishError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    print(out)
+    return 0
 
 
 if __name__ == "__main__":
