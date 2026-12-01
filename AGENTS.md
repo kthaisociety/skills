@@ -27,7 +27,7 @@ Each skill is a folder with a `SKILL.md` whose frontmatter `name` matches the fo
 
 ## Scripts and workflows
 
-Run the tests after any change to `scripts/` or `install.sh`:
+Run the tests after any change to `scripts/` or `install.sh`. They need Claude Code and `agy` installed, since each build's real-tree test runs the real check:
 
 ```bash
 python3 -m unittest discover -s tests

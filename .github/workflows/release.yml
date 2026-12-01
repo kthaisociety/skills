@@ -25,42 +25,43 @@
 # build
 #   1. Started on any ref but refs/heads/main, the run fails before
 #      anything else, saying releases run only from main.
-#   2. It runs `python3 -m unittest discover -s tests`. A failure fails the run.
-#   3. It runs scripts/plan-release.py. When the planner exits non-zero,
+#   2. It installs Claude Code and agy, which the tests and the Claude and
+#      Antigravity checks need (ADR-0006, ADR-0009).
+#   3. It runs `python3 -m unittest discover -s tests`. A failure fails the run.
+#   4. It runs scripts/plan-release.py. When the planner exits non-zero,
 #      the run fails with the planner's message, such as
 #      "nothing to release since v1.2.0".
-#   4. It builds and checks the Claude, Codex and Antigravity trees with the
-#      planned version, installing Claude Code and agy first (ADR-0006,
-#      ADR-0009). Any build or check failure fails the run.
-#   5. It prints the version, the Custom-skills tag from the ais-max sync
+#   5. It builds and checks the Claude, Codex and Antigravity trees with the
+#      planned version. Any build or check failure fails the run.
+#   6. It prints the version, the Custom-skills tag from the ais-max sync
 #      record, and each tree's skill count per plugin, from the build output.
-#   6. It packs .claude-build/, .codex-build/ and .agy-build/ into one tar
+#   7. It packs .claude-build/, .codex-build/ and .agy-build/ into one tar
 #      file and uploads it as the run's `trees` artifact. A tar keeps the
 #      dot-folders, such as .claude-plugin/, and file modes, which an
 #      artifact upload of the folders would drop.
-#   7. With dry_run on, the run stops green here, having changed nothing.
+#   8. With dry_run on, the run stops green here, having changed nothing.
 # publish, with dry_run off, only after build passed
-#   8. With SKILLS_APP_CLIENT_ID or SKILLS_APP_PRIVATE_KEY unset or empty,
+#   9. With SKILLS_APP_CLIENT_ID or SKILLS_APP_PRIVATE_KEY unset or empty,
 #      the run fails first, naming every missing setting. Nothing is
 #      pushed or tagged.
-#   9. It unpacks the `trees` artifact into the checkout of the commit
+#   10. It unpacks the `trees` artifact into the checkout of the commit
 #      build built.
-#   10. It gets a token from the GitHub App, limited to the three release
+#   11. It gets a token from the GitHub App, limited to the three release
 #      repos and to contents write.
-#   11. It publishes each tree with scripts/publish-release.py publish, one
+#   12. It publishes each tree with scripts/publish-release.py publish, one
 #      call per release repo, in the order Claude, Codex, Antigravity:
 #      .claude-build/ to kthaisociety/skills-claude, .codex-build/ to
 #      kthaisociety/skills-codex, .agy-build/ to kthaisociety/skills-agy.
 #      A repo that already has the tag is skipped. A failure fails the run
 #      and the later repos aren't tried.
-#   12. Only after all three passed, it creates this repo's release vX.Y.Z
+#   13. Only after all three passed, it creates this repo's release vX.Y.Z
 #      on the commit it built, with notes from scripts/publish-release.py notes.
 #      Creating the release creates the vX.Y.Z tag with it, so this repo
 #      has the tag exactly when it has the release, and a tag here means all
 #      three release repos published.
 #
 # Side effects: with dry_run on, none outside the runner but the `trees`
-# artifact, kept one day. With it off, steps 11 and 12 above, and nothing
+# artifact, kept one day. With it off, steps 12 and 13 above, and nothing
 # else. No file is committed to this repo, since the planner reads the
 # version from tags. The App token is the only credential that reaches the
 # release repos.
@@ -115,13 +116,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Run the test suite
-        run: python3 -m unittest discover -s tests
-
-      - name: Plan the version
-        id: plan
-        run: python3 scripts/plan-release.py >> "$GITHUB_OUTPUT"
-
       - name: Install Claude Code
         run: |
           curl -fsSL https://claude.ai/install.sh | bash
@@ -131,6 +125,13 @@ jobs:
         run: |
           curl -fsSL https://antigravity.google/cli/install.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Run the test suite
+        run: python3 -m unittest discover -s tests
+
+      - name: Plan the version
+        id: plan
+        run: python3 scripts/plan-release.py >> "$GITHUB_OUTPUT"
 
       - name: Build and check the Claude tree
         env:
