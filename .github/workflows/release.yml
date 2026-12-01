@@ -15,9 +15,11 @@
 #
 # Two jobs. `build` installs Claude Code and agy from scripts piped into
 # bash, so it holds `contents: read` and never sees the App's secrets or a
-# token. `publish` installs nothing, and is the only job that holds
-# `contents: write`, reads the secrets and mints a token. They run on
-# separate runners and share only the built trees, as one tar file.
+# token. `publish` installs only Python, through the same pinned
+# setup-python action as `build`, and is the only job that holds
+# `contents: write`, reads the secrets and mints a token. Both jobs run
+# Python 3.12. They run on separate runners and share only the built
+# trees, as one tar file.
 #
 # Guarantees, in order:
 # build
@@ -204,6 +206,10 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
