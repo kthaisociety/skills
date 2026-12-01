@@ -61,7 +61,7 @@ python3 scripts/plan-release.py
 
 Two workflows run in GitHub Actions:
 
-- **Release** (`release.yml`) starts by hand on `main` from the Actions tab. It runs the tests, plans the version, then builds and checks all three trees. Dry run is on by default and changes nothing. Publishing to the release repos isn't set up yet.
+- **Release** (`release.yml`) starts by hand on `main` from the Actions tab. It runs the tests, plans the version, then builds and checks all three trees. Dry run is on by default and changes nothing. With dry run off it also pushes each tree to its release repo with `scripts/publish-release.py`, then creates this repo's `vX.Y.Z` release (ADR-0012). Building and publishing are separate jobs, and only `publish`, which installs nothing but Python 3.12 through `setup-python`, sees the token. It needs the secrets `SKILLS_APP_CLIENT_ID` and `SKILLS_APP_PRIVATE_KEY` in the `release` environment, which only `main` may deploy to, for a GitHub App used for nothing else, with contents write on the three release repos (ADR-0014). The release repos' READMEs are drafted in `docs/release-readmes/` and copied there by hand once.
 - **Sync ais-max** (`sync-ais-max.yml`) runs daily and by hand. When the newest Custom-skills `vX.Y.Z` tag differs from the one in `ais-max/.source.json`, it syncs, runs the tests and the three checks, and opens a PR (ADR-0011). It needs "Allow GitHub Actions to create and approve pull requests" on, under Settings, Actions, General.
 
 ## Commits and PRs

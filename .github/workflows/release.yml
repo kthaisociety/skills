@@ -1,11 +1,28 @@
-# Plan, build and check a release of ais and ais-max for every agent.
+# Plan, build, check and publish a release of ais and ais-max for every agent.
 #
 # Started by hand from the Actions tab. Input:
 #   dry_run   boolean, default true. On, the run stops green after the
-#             summary and changes nothing. Off, it stops red after the
-#             summary, saying publishing isn't set up yet.
+#             build job and changes nothing. Off, the publish job runs too.
+#
+# Needs, with dry_run off:
+#   The `release` environment, which only main may deploy to. It holds
+#   SKILLS_APP_CLIENT_ID      the client ID of the GitHub App an org admin
+#                             installed with contents write on skills-claude,
+#                             skills-codex and skills-agy, and on nothing
+#                             else (ADR-0014).
+#   SKILLS_APP_PRIVATE_KEY    that App's private key.
+#   No other job, and no workflow on another branch, can read them.
+#
+# Two jobs. `build` installs Claude Code and agy from scripts piped into
+# bash, so it holds `contents: read` and never sees the App's secrets or a
+# token. `publish` installs only Python, through the same pinned
+# setup-python action as `build`, and is the only job that holds
+# `contents: write`, reads the secrets and mints a token. Both jobs run
+# Python 3.12. They run on separate runners and share only the built
+# trees, as one tar file.
 #
 # Guarantees, in order:
+# build
 #   1. Started on any ref but refs/heads/main, the run fails before
 #      anything else, saying releases run only from main.
 #   2. It runs `python3 -m unittest discover -s tests`. A failure fails the run.
@@ -17,10 +34,40 @@
 #      ADR-0009). Any build or check failure fails the run.
 #   5. It prints the version, the Custom-skills tag from the ais-max sync
 #      record, and each tree's skill count per plugin, from the build output.
-#   6. Then the dry_run stop above.
+#   6. It packs .claude-build/, .codex-build/ and .agy-build/ into one tar
+#      file and uploads it as the run's `trees` artifact. A tar keeps the
+#      dot-folders, such as .claude-plugin/, and file modes, which an
+#      artifact upload of the folders would drop.
+#   7. With dry_run on, the run stops green here, having changed nothing.
+# publish, with dry_run off, only after build passed
+#   8. With SKILLS_APP_CLIENT_ID or SKILLS_APP_PRIVATE_KEY unset or empty,
+#      the run fails first, naming every missing setting. Nothing is
+#      pushed or tagged.
+#   9. It unpacks the `trees` artifact into the checkout of the commit
+#      build built.
+#   10. It gets a token from the GitHub App, limited to the three release
+#      repos and to contents write.
+#   11. It publishes each tree with scripts/publish-release.py publish, one
+#      call per release repo, in the order Claude, Codex, Antigravity:
+#      .claude-build/ to kthaisociety/skills-claude, .codex-build/ to
+#      kthaisociety/skills-codex, .agy-build/ to kthaisociety/skills-agy.
+#      A repo that already has the tag is skipped. A failure fails the run
+#      and the later repos aren't tried.
+#   12. Only after all three passed, it creates this repo's release vX.Y.Z
+#      on the commit it built, with notes from scripts/publish-release.py notes.
+#      Creating the release creates the vX.Y.Z tag with it, so this repo
+#      has the tag exactly when it has the release, and a tag here means all
+#      three release repos published.
 #
-# Side effects: none outside the runner. No file is committed, no tag is
-# pushed, and every job holds only `contents: read`.
+# Side effects: with dry_run on, none outside the runner but the `trees`
+# artifact, kept one day. With it off, steps 11 and 12 above, and nothing
+# else. No file is committed to this repo, since the planner reads the
+# version from tags. The App token is the only credential that reaches the
+# release repos.
+#
+# A rerun after a failure partway through is safe. Release repos tagged by
+# the failed run are skipped, and the planner plans the same version again,
+# because this repo got no tag.
 #
 # A run started while another release run is going waits for it to finish
 # (the `release` concurrency group, never cancelling the one in progress).
@@ -39,14 +86,17 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
-    env:
-      DRY_RUN: ${{ inputs.dry_run }}
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      last_tag: ${{ steps.plan.outputs.last_tag }}
+      source_tag: ${{ steps.plan.outputs.source_tag }}
     steps:
       - name: Releases run only from main
         run: |
@@ -55,12 +105,13 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -114,11 +165,89 @@ jobs:
             cat "$RUNNER_TEMP/$tree-build.txt"
           done
 
-      - name: Stop
+      - name: Pack the trees
+        run: tar -czf "$RUNNER_TEMP/trees.tgz" .claude-build .codex-build .agy-build
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trees
+          path: ${{ runner.temp }}/trees.tgz
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Stop after a dry run
+        if: ${{ inputs.dry_run }}
         run: |
-          if [ "$DRY_RUN" = "true" ]; then
-            echo "Dry run: nothing changed."
-            exit 0
+          echo "Dry run: nothing changed."
+
+  publish:
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Check the App settings
+        env:
+          APP_CLIENT_ID: ${{ secrets.SKILLS_APP_CLIENT_ID }}
+          APP_KEY: ${{ secrets.SKILLS_APP_PRIVATE_KEY }}
+        run: |
+          missing=""
+          [ -n "$APP_CLIENT_ID" ] || missing="$missing SKILLS_APP_CLIENT_ID"
+          [ -n "$APP_KEY" ] || missing="$missing SKILLS_APP_PRIVATE_KEY"
+          if [ -n "$missing" ]; then
+            echo "error: publishing needs these settings in the release environment, which are missing or empty:$missing" >&2
+            exit 1
           fi
-          echo "error: publishing isn't set up yet" >&2
-          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trees
+          path: ${{ runner.temp }}
+
+      - name: Unpack the trees
+        run: tar -xzf "$RUNNER_TEMP/trees.tgz"
+
+      - name: Get a token from the GitHub App
+        id: app
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.SKILLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SKILLS_APP_PRIVATE_KEY }}
+          owner: kthaisociety
+          repositories: |
+            skills-claude
+            skills-codex
+            skills-agy
+          permission-contents: write
+
+      - name: Publish the three trees
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          git config --global url."https://x-access-token:${APP_TOKEN}@github.com/".insteadOf "https://github.com/"
+          python3 scripts/publish-release.py publish .claude-build https://github.com/kthaisociety/skills-claude "$VERSION"
+          python3 scripts/publish-release.py publish .codex-build https://github.com/kthaisociety/skills-codex "$VERSION"
+          python3 scripts/publish-release.py publish .agy-build https://github.com/kthaisociety/skills-agy "$VERSION"
+
+      - name: Create this repo's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          LAST_TAG: ${{ needs.build.outputs.last_tag }}
+          SOURCE_TAG: ${{ needs.build.outputs.source_tag }}
+        run: |
+          python3 scripts/publish-release.py notes "$LAST_TAG" "$SOURCE_TAG" > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"

@@ -33,7 +33,7 @@ A run of `install.sh` that copies one plugin's skills from a clone into one agen
 _Avoid_: link, symlink install
 
 **Release tag**:
-A `vX.Y.Z` tag in this repo marking a release. The next version counts from the highest one reachable from `main`.
+A `vX.Y.Z` tag marking a release, in this repo and on the commit each **Release repo** got for it. The next version counts from the highest one in this repo reachable from `main`.
 _Avoid_: version tag
 
 ## Relationships
@@ -43,6 +43,7 @@ _Avoid_: version tag
 - A build writes one **Plugin tree** per agent, and the check reads only that tree, never the source folders
 - A **Release repo** holds one **Tree**, rebuilt for every release, with one version shared by its marketplace and both plugins
 - A release gives every **Plugin tree** the same version, bumped from the last **Release tag** by the commit titles since it
+- This repo gets a **Release tag** only after every **Release repo** carries it, so a **Release tag** here means all three published
 - Every skill in **ais** came from one **Seed**; a **Sync** never touches **ais**
 - A **Sync** replaces the base-file copies in `ais-max`'s `helper-skill` with the **ais** versions
 - A **Local install** replaces or removes only the skill folders an earlier **Local install** wrote
