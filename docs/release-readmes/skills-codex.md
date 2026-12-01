@@ -32,3 +32,13 @@ codex plugin add ais-max@ais-codex
 ```
 
 Unconfirmed: Codex's help describes `marketplace upgrade` as refreshing the marketplace snapshot, but doesn't say whether an installed plugin updates by itself or needs the `plugin add` again. If an update doesn't show up, run `codex plugin remove ais@ais-codex`, then add it again.
+
+## Uninstall
+
+Remove `ais-max` first, since it builds on `ais`, then the marketplace:
+
+```
+codex plugin remove ais-max@ais-codex
+codex plugin remove ais@ais-codex
+codex plugin marketplace remove ais-codex
+```
