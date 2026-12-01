@@ -6,14 +6,14 @@ It holds two plugins, in the folders `ais` and `ais-max`. Install `ais` first. `
 
 ## Install
 
-Antigravity's docs show installing a plugin from a GitHub repository URL. Each plugin here sits in a subfolder, so give the URL of that folder:
+Each plugin sits in a subfolder of this repo, so install it from that folder's URL:
 
 ```
 agy plugin install https://github.com/kthaisociety/skills-agy/tree/master/ais
 agy plugin install https://github.com/kthaisociety/skills-agy/tree/master/ais-max
 ```
 
-Unconfirmed: the subfolder URL form is documented for `agy plugin validate`, not for `agy plugin install`. If install rejects it, clone this repo and install from the folders:
+If the URL install fails, clone this repo and install from the folders:
 
 ```
 git clone https://github.com/kthaisociety/skills-agy
@@ -33,3 +33,14 @@ agy plugin uninstall ais
 ```
 
 Then repeat the install steps above, with a fresh `git pull` first if you installed from a clone.
+
+## Uninstall
+
+Remove `ais-max` first, since it builds on `ais`:
+
+```
+agy plugin uninstall ais-max
+agy plugin uninstall ais
+```
+
+Check with `agy plugin list` that both are gone. `agy plugin uninstall` reports success even for a name that isn't installed, so a typo looks like it worked. If you installed from a clone, you can delete the `skills-agy` folder afterwards.
