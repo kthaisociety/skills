@@ -782,7 +782,6 @@ class TestBuildFolderIgnored(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
 
 
-@unittest.skipUnless(shutil.which("claude"), "Claude Code is not installed")
 class TestRealTree(unittest.TestCase):
     """This repo's own ais/ and ais-max/, built and checked with the real Claude Code."""
 
